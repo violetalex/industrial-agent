@@ -1,0 +1,330 @@
+%% ACM FSE 2027 Industry Papers track — Experience Report (Short paper: 5 pages + 1 ref)
+%% Compile with: pdflatex main && pdflatex main
+\documentclass[sigconf]{acmart}
+
+\settopmatter{printacmref=false}
+\setcopyright{none}
+\renewcommand\footnotetextcopyrightpermission[1]{}
+
+% ===== 作者信息（投稿前替换为真实姓名/单位）=====
+\title{Non-Obvious Pitfalls in Reservoir-Simulation Decks\\ and a Defect-Log-Mining Agent to Capture Them:\\ An Industrial Experience Report}
+
+\author{First Author}
+\affiliation{\institution{Anonymous Institution}}
+\email{author@example.com}
+
+\begin{document}
+
+\begin{abstract}
+Reservoir simulators such as CMG STARS are configured through ``decks'': text programs in a
+keyword-card domain-specific language whose semantics---units, geometry, convergence---are
+deeply non-obvious even to experienced users. The operational knowledge needed to use such
+tools correctly is largely tacit and accumulated through costly debugging. In this experience
+report we describe a real flue-gas enhanced-oil-recovery evaluation in which a series of
+non-obvious deck defects invalidated entire experimental arms, and how we recovered from them.
+We catalog seven defect patterns, organized into four categories (units and keyword
+interpretation, geometry and domain, numerics and convergence, and comparison methodology),
+each confirmed by a discriminative experiment. We then describe an open-source, offline-first
+agent that mines these pitfalls together with keyword semantics from three heterogeneous
+sources---the simulator's keyword dictionary, its HTML manual, and the defect log---into a
+queryable knowledge base that provides context-aware guidance. We distill three general
+lessons for practitioners, and argue that the defect patterns transfer to any keyword-card-driven
+simulator rather than being specific to reservoir physics.
+\end{abstract}
+
+\keywords{experience report; domain-specific languages; reservoir simulation; software agents;
+retrieval-augmented generation; operational knowledge}
+
+\section{Introduction}
+Domain-specific engineering software is notoriously hard to use well. A reservoir simulator such
+as CMG STARS~\cite{stars} exposes thousands of keywords organized as text ``decks''---effectively
+programs written in a keyword-card DSL. Getting a model ``right'' requires knowing not just what a
+keyword does, but its exact unit under the active unit system, its interaction with grid geometry,
+and the conditions under which the numerical solver converges. This knowledge is tacit: it lives
+in the heads of a few experienced engineers and in informal defect logs, not in any single
+reference.
+
+In this paper we report on a real industrial study---a flue-gas enhanced-oil-recovery (EOR)
+evaluation built on CMG STARS---in which several non-obvious defects silently corrupted results
+and invalidated whole experimental arms. Each defect was confirmed by a \emph{discriminative
+experiment} (change exactly one thing and observe the effect) and recorded with symptom, root
+cause, evidence, and fix. We then built \emph{industrial-agent}, an open-source, offline-first
+tool that mines these pitfalls together with keyword semantics from the simulator's keyword
+dictionary, its HTML manual, and the defect log into a queryable knowledge base, and provides
+context-aware guidance.
+
+Our contributions are an industrial experience report in three parts:
+\begin{itemize}
+\item a \emph{taxonomy of seven non-obvious defect patterns} in simulation decks, each with
+  discriminative evidence (\S\ref{sec:findings});
+\item a \emph{defect-log-mining agent} that turns such pitfalls into reusable, queryable
+  operational knowledge (\S\ref{sec:agent}); and
+\item \emph{three general lessons} for practitioners and a discussion of generality
+  (\S\ref{sec:lessons}).
+\end{itemize}
+Consistent with the confidential nature of the underlying reservoir data, all field-specific
+figures are anonymized.
+
+\section{Background and Study Context}
+\label{sec:background}
+
+\paragraph{Reservoir simulation decks.}
+CMG STARS is a thermal/compositional reservoir simulator. Its input is a plain-text deck composed
+of keyword cards: a line such as \texttt{*INJWELL 1 'INJ' ...} declares an injection well, and
+\texttt{*OPERATE *STG 6.0E5} constrains its surface gas rate. Keyword semantics depend heavily on
+context. In particular, the active unit system (\texttt{*INUNIT *FIELD} vs.\ \texttt{*SI}) changes
+the units of every rate, pressure, and volume keyword, and many keywords accept sub-keywords whose
+meaning is only clear from the manual. A deck is therefore a program in a domain-specific
+language, and it shares the failure modes of programs: silent misinterpretation, off-by-large-factors,
+and non-local coupling between settings.
+
+\paragraph{Ground-truth sources.}
+Three machine-readable sources describe the language: (i) the \emph{keyword dictionary}
+(\texttt{st*.key}) that enumerates every keyword with its type, default, allowed range, and options;
+(ii) the \emph{HTML manual} (~600 pages, one per keyword or keyword family) that documents purpose,
+format, and definitions; and (iii) the \emph{defect log} accumulated during a project, which records
+what actually went wrong. The first two are formal but do not encode operational pitfalls; the
+third encodes pitfalls but is informal and unstructured. Our agent (\S\ref{sec:agent}) fuses all
+three.
+
+\paragraph{The study.}
+The motivating study evaluates the incremental oil recovery of co-injecting flue gas with steam,
+relative to a steam-only baseline, on a radial model. Each ``arm'' is a full simulation run; arms
+differ in gas-to-steam ratio and steam quality. The evaluation requires comparing arms across
+several grid resolutions, so \emph{convergence under refinement} and \emph{between-arm differences}
+are the quantities of interest. Confidentiality prevents us from naming the field or reporting
+production volumes; the numbers below are illustrative of the defects, not the asset.
+
+\section{Findings: A Taxonomy of Non-Obvious Pitfalls}
+\label{sec:findings}
+
+We organize seven confirmed defect patterns into four categories. Table~\ref{tab:defects}
+summarizes them; the prose gives the discriminative evidence for each. Throughout, ``confirming''
+a defect means a controlled experiment in which the suspected cause was the only thing varied.
+
+\begin{table*}[t]
+\caption{Seven non-obvious deck defects confirmed in the study.}
+\label{tab:defects}
+\small
+\begin{tabular}{@{}p{1.4cm}p{5.6cm}p{8.8cm}@{}}
+\toprule
+\textbf{Category} & \textbf{Defect (symptom)} & \textbf{Root cause / fix} \\
+\midrule
+Units \& keywords & P1 Gas arms nearly equal the baseline ($\approx$1\%) regardless of rate. &
+\texttt{*STG} is ft$^3$/d under \texttt{*INUNIT *FIELD}, not Mscf/d; filling in Nm$^3$/d$\div$28.317
+under-injects $\sim$1000$\times$. \\
+& P2 Solver ignores an input with a spelling error. & \texttt{*COMPRESSIBILITY} is not a keyword;
+rock compressibility is \texttt{*CPOR}. \\
+\midrule
+Geometry \& domain & P3 A ``refinement'' knob silently changes the reservoir size. & In a radial
+grid, increasing the ring count $n_r$ also grows the outer radius, conflating resolution with domain. \\
+& P4 The measured effect flips sign with an arbitrary boundary. & The apparent gas-injection effect
+is dominated by the (artificial) outer radius. \\
+\midrule
+Numerics & P5 A case ``never converges'' only on coarse grids. & Non-convergence is grid- and
+deck-conditional, not a physical property of the case. \\
+& P6 Truncated runs are ingested as valid results. & Batch runs did not verify that the log reached
+``Stopping end time reached''. \\
+\midrule
+Methodology & P7 An effect that looks converged flips sign under refinement. & Single-arm convergence
+does not imply convergence of the \emph{difference} between arms. \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Units and Keyword Interpretation}
+
+\textbf{P1 --- surface gas rate unit (a $1000\times$ error).}
+Every gas-injection arm initially differed from the steam-only baseline by roughly $1\%$ regardless
+of the designed gas rate---a strong hint that the independent variable had not actually moved.
+A discriminative test wrote a deck value for \texttt{*STG} and read the echoed unit line in the log:
+under \texttt{*INUNIT *FIELD} the simulator interprets \texttt{*STG} in \textbf{ft$^3$/d}, whereas
+the rate had been converted as if the unit were Mscf/d. Requesting the intended magnitude was then
+clamped by the well's bottom-hole-pressure limit, confirming the mismatch. The fix was a single
+conversion factor (Nm$^3$ to ft$^3$); after correction the gas arms separated as designed. This is
+the clearest instance of lesson L1 below: the parameter was \emph{written} correctly but
+\emph{read} a thousand times too small.
+
+\textbf{P2 --- keyword does not exist.}
+A compressibility card was silently ignored: the log reported
+\texttt{'*COMPRESSIBILITY' not known in any Data Entry section\ldots\ Keyword will be ignored}.
+The simulator does not halt on unknown keywords, so the model ran with default compressibility.
+The correct keyword is \texttt{*CPOR}. The general lesson is that ``the deck ran to completion''
+is not evidence that every card was interpreted.
+
+\subsection{Geometry and Domain}
+
+\textbf{P3 --- a refinement knob that changes the domain.}
+In the radial grid, the ring count $n_r$ was used as a mesh-refinement parameter for a
+sensitivity study. But the outer radius was constructed by appending a fixed-width annulus per
+ring, so increasing $n_r$ also enlarged the reservoir: $n_r=20/24/26$ yielded outer radii of
+$852.8/1172.8/1332.8$ ft. A sensitivity run that was meant to vary \emph{resolution} was in fact
+varying \emph{reservoir volume}, and any conclusion drawn from it was spurious. The fix separated
+the two: the outer region is now padded to a fixed target radius and $n_r$ refines without
+extending the domain. A closely related confusion is that a ring's \emph{width} is not its
+\emph{radius}; near-well rings terminate far inside the nominal outer radius.
+
+\textbf{P4 --- the boundary dominates the effect size.}
+Running the same gas-injection arm against the baseline on models with outer radius
+$R=555/984/1333$ ft produced gas-injection effects of $+23.8\%/+0.91\%/-7.90\%$ respectively. The
+sign of the ``effect'' is set by an arbitrary, human-chosen boundary, because a fixed injected gas
+volume is diluted over a domain whose size we choose. The consequence is methodological: such a
+study can only support \emph{relative rankings at the same radius}, never a quantitative
+prediction of the injection effect.
+
+\subsection{Numerics and Convergence}
+
+\textbf{P5 --- ``stable non-convergence'' is grid-conditional.}
+A specific parameter combination failed with \texttt{FATAL\ldots Too many consecutive timestep
+cuts} on a coarse grid, and was initially recorded as ``stable pathology.'' After the unit fix
+(\S P1), the same combination converged on finer grids, and the order of two neighboring cases
+within a parameter sweep flipped between grid resolutions. The defect was never in the physics;
+it was in treating a solver artifact as a physical finding. The rule we now follow: a
+non-convergence claim must be bound to a grid and a deck version, and must be re-checked on at
+least one finer grid before being written as a conclusion.
+
+\textbf{P6 --- unverified termination.}
+An early batch runner integrated whatever the solver left in the log, without checking whether
+the run actually completed. A run killed by \texttt{FATAL ERROR} produced a truncated result that
+was ingested as valid. The fix was a three-state completion check: the log must contain
+\texttt{Stopping end time reached} to count as success; \texttt{FATAL ERROR} is failure; anything
+else is \texttt{NO\_END} and excluded from analysis.
+
+\subsection{Comparison Methodology}
+
+\textbf{P7 --- single-arm convergence is not difference convergence.}
+Refining the steam-only arm from $n_r=48$ to $64$ changed its cumulative oil by only $+0.04\%$,
+which would conventionally be judged converged. Yet the \emph{difference} between the gas and
+steam arms across $n_r=20/32/48/64$ was $-2.21/-0.44/+0.91/+0.64\%$---a span of several percentage
+points that flips sign. The two arms' discretization errors partially cancel on some grids, making
+the difference look \emph{more} accurate than either arm; this is coincidence, not convergence.
+Any claim of the form ``A outperforms B by $x\%$'' must therefore use a convergence threshold
+derived from the difference's \emph{own} refinement sequence, never from the residual of a single
+arm.
+
+\section{Capturing the Knowledge: The Guidance Agent}
+\label{sec:agent}
+
+Experience reports are only useful if the lessons are reusable. We built
+\emph{industrial-agent}, an open-source (MIT) agent frontend whose purpose is to turn the pitfalls
+above, and the simulator's formal documentation, into queryable operational knowledge.
+
+\paragraph{Architecture.}
+The design isolates all software-specific knowledge behind a thin \emph{adapter} interface
+(\texttt{scan}/\texttt{execute}/\texttt{observe}). A scan fuses three sources into a single
+\emph{function map}:
+\begin{enumerate}
+\item the \emph{keyword dictionary} yields, for each keyword, its type, default, allowed range,
+  options, and dimensions---the most authoritative source;
+\item the \emph{HTML manual} yields the category, purpose, and per-keyword definitions; and
+\item the \emph{defect log} yields pitfalls, each tagged to the keyword it concerns (e.g., P1 is
+  tagged to \texttt{*STG}).
+\end{enumerate}
+The result is a knowledge base of $\sim$2900 keyword nodes in 15 categories, stored in SQLite and
+searched by an offline TF-IDF inverted index (character bigrams for Chinese, word tokens for
+English). A user can ask in natural language---``what unit is the gas rate?''---and the top hit
+for \texttt{*STG} surfaces the $1000\times$ warning with its evidence. An optional local LLM
+(Ollama) rewrites the retrieved facts into fluent answers; without it, the agent still returns the
+structured guidance card, which matters in the air-gapped environments common in this domain.
+Execution is deliberately \emph{preview-only}: the tool proposes the correct keyword card but never
+modifies a deck on its own.
+
+\paragraph{Limitations, stated honestly.}
+The agent is a prototype evaluated on a single simulator; we have not yet measured its guidance
+quality against a baseline, and its pitfalls are curated semi-manually from the defect log rather
+than mined end-to-end. We do not redistribute the simulator's proprietary documentation: the
+scanner reads it at run time from the user's own licensed installation.
+
+\section{Lessons Learned and Generality}
+\label{sec:lessons}
+
+Three lessons recur across all seven defects:
+
+\begin{itemize}
+\item \textbf{L1 --- written $\neq$ read.} A value that is syntactically present in the deck is not
+  evidence that the simulator interpreted it as intended. Confirm that the independent variable
+  \emph{actually moved} before drawing any conclusion (P1, P2).
+\item \textbf{L2 --- change one thing at a time.} A parameter that looks like a refinement knob may
+  secretly change something else---the domain, the boundary, the unit system. Keep the coupling
+  explicit (P3, P4).
+\item \textbf{L3 --- convergence is conditional.} Non-convergence is a property of a grid and a
+  deck version, not of the physics; and convergence of a single run does not imply convergence of
+  a difference (P5, P6, P7).
+\end{itemize}
+
+These patterns are not specific to reservoir physics. They arise from the \emph{structure of
+keyword-card DSLs}---context-dependent units, geometry encoded as a side effect of a ``resolution''
+parameter, solver behavior that must be verified rather than assumed, and comparative quantities
+that need their own error analysis. The same pitfalls transfer to the sibling simulators in the
+same suite (IMEX, GEM), which share the identical dictionary and manual formats, and, we expect,
+to other config-file-driven engineering tools. This is what makes the defect log worth mining in
+the first place: the expensive knowledge it encodes is broadly reusable.
+
+\section{Threats to Validity}
+Our findings come from a single simulator and a single study, so the taxonomy is unlikely to be
+exhaustive; other defects may await other workflows. The evidence for each defect is a controlled
+experiment, but the specific numbers are tied to one reservoir model and, for confidentiality,
+cannot be independently reproduced here. The agent is a prototype: its guidance quality has not
+been evaluated against a baseline or with real users, and its pitfall extraction is only
+semi-automated. We report these as limitations rather than claims, consistent with the experience-report
+format.
+
+\section{Related Work}
+\label{sec:related}
+
+Reservoir simulation and its physical foundations are textbook material~\cite{aziz}; the deck
+language itself is documented by the vendor~\cite{stars}. Our concern is the software-engineering
+problem of making such domain-specific languages \emph{usable without error}, which connects to the
+long-standing literature on DSL design and its pitfalls~\cite{mernik,deursen}. Mining operational
+knowledge from repositories---defect logs, issue trackers, and commit history---is a core
+practice in mining software repositories~\cite{hassan}; our work is a focused instance in which the
+``repository'' is an engineering defect log and the mined artifact is directly actionable guidance
+rather than a model. Finally, the agent draws on retrieval-augmented generation and tool-using
+language models~\cite{lewis,yao,schick}, but deliberately keeps an offline retrieval-only mode so
+that the guidance remains available in the air-gapped settings typical of this domain. To our
+knowledge, the combination---fusing a DSL's formal dictionary, its prose documentation, and a
+project defect log into a queryable guidance agent---is not covered by prior work.
+
+\section{Conclusion}
+We described seven non-obvious defects that corrupted a real reservoir-simulation study, showed how
+each was confirmed by a discriminative experiment, and distilled three general lessons. We then
+described an open-source agent that turns this expensive, tacit knowledge into reusable,
+queryable, offline guidance by fusing a simulator's keyword dictionary, its manual, and its defect
+log. We argue the defect patterns transfer across keyword-card-driven tools, and invite the
+community to mine their own defect logs the same way.
+
+\begin{acks}
+We thank the reviewers for their feedback. The underlying study is anonymized for confidentiality;
+all field-specific figures are illustrative.
+\end{acks}
+
+\begin{thebibliography}{9}
+
+\bibitem{stars} Computer Modelling Group Ltd. \emph{STARS User Guide}, Version 2021.10. 2021.
+
+\bibitem{aziz} K.~Aziz and A.~Settari. \emph{Petroleum Reservoir Simulation}. Applied Science
+Publishers, 1979.
+
+\bibitem{mernik} M.~Mernik, J.~Heering, and A.~M.~Sloane. When and How to Develop Domain-Specific
+Languages. \emph{ACM Computing Surveys} 37(4), 2005.
+
+\bibitem{deursen} A.~van Deursen, P.~Klint, and J.~Visser. Domain-Specific Languages: An Annotated
+Bibliography. \emph{ACM SIGPLAN Notices} 35(6), 2000.
+
+\bibitem{hassan} A.~E.~Hassan. The Road Ahead for Mining Software Repositories. \emph{Future of
+Software Engineering (FOSE)}, 2008.
+
+\bibitem{lewis} P.~Lewis, E.~Perez, A.~Piktus, F.~Petroni, V.~Karpukhin, N.~Goyal, H.~K\"uttler,
+M.~Lewis, W.~Yih, T.~Rockt\"aschel, S.~Riedel, and D.~Kiela. Retrieval-Augmented Generation for
+Knowledge-Intensive NLP Tasks. \emph{NeurIPS}, 2020.
+
+\bibitem{yao} S.~Yao, J.~Zhao, D.~Yu, N.~Du, I.~Shafran, K.~Narasimhan, and Y.~Cao. ReAct:
+Synergizing Reasoning and Acting in Language Models. \emph{ICLR}, 2023.
+
+\bibitem{schick} T.~Schick, J.~Dwivedi-Yu, R.~Dess\`i, R.~Raileanu, M.~Lomeli, E.~Hambro,
+L.~Zettlemoyer, N.~Cancedda, and T.~Scialom. Toolformer: Language Models Can Teach Themselves to
+Use Tools. \emph{NeurIPS}, 2023.
+
+\end{thebibliography}
+
+\end{document}

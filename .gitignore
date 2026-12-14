@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# 运行时生成的知识库（含从 CMG 手册提取的文本，版权归 CMG，绝不入库）
+knowledge_db/
+*.db
+*.db-journal
+
+# 扫描导出（含提取自 CMG 安装的关键字/描述）
+*.json
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# LaTeX 编译中间产物（保留 .tex 与 .pdf）
+*.aux
+*.log
+*.out
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.cut
+

@@ -1,0 +1,7 @@
+# 核心零依赖：stdlib（sqlite3 / http.server / html.parser / argparse）即可跑通。
+#
+# 可选依赖：
+#   requests    —— 接入 Ollama 或 OpenAI 兼容 LLM 时需要（本机通常已装）
+#   fastapi / uvicorn —— 本项目的 Web 服务已用 stdlib 实现，无需安装；
+#                        若偏好 FastAPI，可自行替换 server/app.py
+requests>=2.28

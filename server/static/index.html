@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>工业软件 Agent 前端 · CMG STARS 功能地图</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">◈</span>
+      <div>
+        <h1>工业软件 Agent 前端</h1>
+        <div class="subtitle">适配器插件化 · 一键扫描功能地图 · 上下文引导 · <span id="sw-name">…</span></div>
+      </div>
+    </div>
+    <div class="searchbar">
+      <input id="search-input" type="text" placeholder="搜关键字或说人话，如「注入井怎么设」" autocomplete="off" />
+      <button id="search-btn">搜索</button>
+      <button id="ask-btn" class="ghost">问 AI</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <h2>分类</h2>
+      <ul id="cat-list"></ul>
+    </aside>
+
+    <section class="content">
+      <div id="results-header" class="results-header"></div>
+      <div id="results" class="results"></div>
+      <div id="detail" class="detail hidden"></div>
+    </section>
+
+    <aside class="chat-panel hidden" id="chat-panel">
+      <div class="chat-head">
+        <span>自然语言问答</span>
+        <button id="chat-close" class="ghost">×</button>
+      </div>
+      <div id="chat-log" class="chat-log"></div>
+      <div class="chat-input">
+        <input id="chat-input" type="text" placeholder="例如：注气速率单位是什么？" />
+        <button id="chat-send">发送</button>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="footer">
+    <span id="footer-stats"></span>
+    <span class="dot">·</span>
+    <span>扫描来源：st202110.key + STARS 手册 HTML + 实盘缺陷记录</span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
